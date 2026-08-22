@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Naruto Shadow Clone Jutsu Web App</title>
+  <style>
+    body {
+      margin: 0;
+      background: #0d1117;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+      color: white;
+      font-family: sans-serif;
+    }
+    #container {
+      position: relative;
+    }
+    canvas {
+      border-radius: 12px;
+      box-shadow: 0 0 25px rgba(0, 255, 200, 0.25);
+    }
+    #status {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      background: rgba(0,0,0,0.85);
+      padding: 8px 18px;
+      border-radius: 20px;
+      font-size: 15px;
+      border: 1px solid rgba(0,255,200,0.3);
+    }
+  </style>
+
+  <!-- MediaPipe Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+<div id="container">
+  <video id="webcam" style="display:none;" autoplay playsinline></video>
+  <canvas id="output_canvas" width="800" height="600"></canvas>
+  <div id="status">Status: Cross hand fingers (+) to trigger Shadow Clone Jutsu</div>
+</div>
+
+<script>
+  const videoElement = document.getElementById('webcam');
+  const canvasElement = document.getElementById('output_canvas');
+  const canvasCtx = canvasElement.getContext('2d');
+  const statusEl = document.getElementById('status');
+
+  const personCanvas = document.createElement('canvas');
+  personCanvas.width = 800;
+  personCanvas.height = 600;
+  const personCtx = personCanvas.getContext('2d');
+
+  let latestSegmentationResult = null;
+  let isCloningActive = false;
+
+  const CLONE_HOLD_DURATION = 5000;
+  let lastGestureTime = 0;
+
+  function getDistance(p1, p2) {
+    const dx = (p1.x - p2.x) * canvasElement.width;
+    const dy = (p1.y - p2.y) * canvasElement.height;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  const selfieSegmentation = new SelfieSegmentation({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`
+  });
+  selfieSegmentation.setOptions({ modelSelection: 1 });
+  selfieSegmentation.onResults((results) => {
+    latestSegmentationResult = results;
+  });
+
+  const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+  });
+  hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults((results) => {
+    // Check if BOTH hands form cross gesture
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length >= 2) {
+      const hand1 = results.multiHandLandmarks[0];
+      const hand2 = results.multiHandLandmarks[1];
+
+      const h1_tip = hand1[8];
+      const h1_base = hand1[5];
+      const h1_dx = Math.abs((h1_tip.x - h1_base.x) * canvasElement.width);
+      const h1_dy = Math.abs((h1_tip.y - h1_base.y) * canvasElement.height);
+
+      const h2_tip = hand2[8];
+      const h2_base = hand2[5];
+      const h2_dx = Math.abs((h2_tip.x - h2_base.x) * canvasElement.width);
+      const h2_dy = Math.abs((h2_tip.y - h2_base.y) * canvasElement.height);
+
+      const isHand1Vertical = h1_dy > h1_dx * 1.1;
+      const isHand1Horizontal = h1_dx > h1_dy * 1.1;
+      const isHand2Vertical = h2_dy > h2_dx * 1.1;
+      const isHand2Horizontal = h2_dx > h2_dy * 1.1;
+
+      const hasCrossOrientation = 
+        (isHand1Vertical && isHand2Horizontal) || 
+        (isHand1Horizontal && isHand2Vertical);
+
+      const distanceBetweenHands = getDistance(hand1[6], hand2[6]);
+
+      if (hasCrossOrientation && distanceBetweenHands < 140) {
+        lastGestureTime = Date.now(); // Reset 5-second timer
+      }
+    }
+
+    const timeSinceGesture = Date.now() - lastGestureTime;
+    isCloningActive = timeSinceGesture < CLONE_HOLD_DURATION;
+
+    personCtx.save();
+    personCtx.clearRect(0, 0, personCanvas.width, personCanvas.height);
+    if (latestSegmentationResult) {
+      personCtx.drawImage(latestSegmentationResult.segmentationMask, 0, 0, personCanvas.width, personCanvas.height);
+      personCtx.globalCompositeOperation = 'source-in';
+      personCtx.drawImage(results.image, 0, 0, personCanvas.width, personCanvas.height);
+    }
+    personCtx.restore();
+
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+    if (isCloningActive) {
+      const remainingSeconds = Math.ceil((CLONE_HOLD_DURATION - timeSinceGesture) / 1000);
+      statusEl.innerText = `Status: SHADOW CLONE JUTSU ACTIVE (${remainingSeconds}s remaining)`;
+      statusEl.style.color = "#00ffcc";
+
+      const clonePositions = [
+        { x: -280, y: -60, scale: 0.85 },
+        { x: 280,  y: -60, scale: 0.85 },
+        { x: -180, y: -40, scale: 0.90 },
+        { x: 180,  y: -40, scale: 0.90 },
+        { x: -350, y: 30,  scale: 0.95 },
+        { x: 350,  y: 30,  scale: 0.95 },
+        { x: -140, y: 15,  scale: 0.98 },
+        { x: 140,  y: 15,  scale: 0.98 },
+        { x: -220, y: 50,  scale: 1.0  },
+        { x: 220,  y: 50,  scale: 1.0  }
+      ];
+
+      clonePositions.forEach((pos) => {
+        canvasCtx.save();
+        canvasCtx.globalAlpha = 0.95;
+        
+        canvasCtx.translate(canvasElement.width / 2 + pos.x, canvasElement.height / 2 + pos.y);
+        canvasCtx.scale(pos.scale, pos.scale);
+        canvasCtx.drawImage(
+          personCanvas, 
+          -canvasElement.width / 2, 
+          -canvasElement.height / 2, 
+          canvasElement.width, 
+          canvasElement.height
+        );
+        canvasCtx.restore();
+      });
+
+      canvasCtx.globalAlpha = 1.0;
+      canvasCtx.drawImage(personCanvas, 0, 0, canvasElement.width, canvasElement.height);
+
+    } else {
+      statusEl.innerText = "Status: Cross hands (+) to perform Shadow Clone Jutsu";
+      statusEl.style.color = "#ffffff";
+    }
+
+    if (results.multiHandLandmarks) {
+      for (const landmarks of results.multiHandLandmarks) {
+        drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: '#00FF00', lineWidth: 3 });
+        drawLandmarks(canvasCtx, landmarks, { color: '#FF0000', lineWidth: 1, radius: 4 });
+      }
+    }
+
+    canvasCtx.restore();
+  });
+
+  const camera = new Camera(videoElement, {
+    onFrame: async () => {
+      await selfieSegmentation.send({ image: videoElement });
+      await hands.send({ image: videoElement });
+    },
+    width: 800,
+    height: 600
+  });
+
+  camera.start();
+</script>
+
+</body>
+</html>
